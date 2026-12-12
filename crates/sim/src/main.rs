@@ -197,22 +197,9 @@ fn run(seeds: Range<u64>, sim: SimArgs, threads: usize) -> ExitCode {
 }
 
 fn trace(seed: u64, sim: SimArgs, out: &PathBuf) -> ExitCode {
-    let report = Simulation::new(SimConfig {
-        trace: true,
-        ..sim.config(seed)
-    })
-    .run();
-    let trace = report.trace.as_ref().expect("tracing was on");
-    if let Err(e) = std::fs::write(out, trace.to_json()) {
-        eprintln!("cannot write {}: {e}", out.display());
+    let Some(report) = write_trace(seed, sim, out) else {
         return ExitCode::FAILURE;
-    }
-    println!(
-        "seed {seed}: {} events written to {}",
-        trace.events.len(),
-        out.display()
-    );
-    print_stats(&report.stats);
+    };
     if report.failed() {
         println!("FAILED: {}", describe_failure(&report));
         ExitCode::FAILURE
@@ -223,6 +210,27 @@ fn trace(seed: u64, sim: SimArgs, out: &PathBuf) -> ExitCode {
         );
         ExitCode::SUCCESS
     }
+}
+
+/// Runs `seed` with tracing and writes the trace to `out`. `None` if the file can't be written.
+fn write_trace(seed: u64, sim: SimArgs, out: &PathBuf) -> Option<SimReport> {
+    let report = Simulation::new(SimConfig {
+        trace: true,
+        ..sim.config(seed)
+    })
+    .run();
+    let trace = report.trace.as_ref().expect("tracing was on");
+    if let Err(e) = std::fs::write(out, trace.to_json()) {
+        eprintln!("cannot write {}: {e}", out.display());
+        return None;
+    }
+    println!(
+        "seed {seed}: {} events written to {}",
+        trace.events.len(),
+        out.display()
+    );
+    print_stats(&report.stats);
+    Some(report)
 }
 
 fn hunt(max_seeds: u64, sim: SimArgs, threads: usize, out: &PathBuf) -> ExitCode {
@@ -242,7 +250,10 @@ fn hunt(max_seeds: u64, sim: SimArgs, threads: usize, out: &PathBuf) -> ExitCode
         started.elapsed().as_secs_f64(),
         describe_failure(failure)
     );
-    trace(failure.seed, sim, out);
+    let Some(report) = write_trace(failure.seed, sim, out) else {
+        return ExitCode::FAILURE;
+    };
+    println!("FAILED: {}", describe_failure(&report));
     println!("replay: {}", sim.repro(failure.seed));
     ExitCode::SUCCESS
 }
