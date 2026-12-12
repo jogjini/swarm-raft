@@ -17,7 +17,13 @@
 //! persistence via [`PersistentState`]. Out of scope: snapshots / log compaction and
 //! membership changes.
 
+mod log;
+mod node;
+mod rng;
+
 use serde::{Deserialize, Serialize};
+
+pub use node::Raft;
 
 pub type NodeId = u64;
 pub type Term = u64;
@@ -105,6 +111,17 @@ pub enum Message {
     },
 }
 
+impl Message {
+    pub(crate) fn term(&self) -> Term {
+        match self {
+            Message::RequestVote { term, .. }
+            | Message::RequestVoteResponse { term, .. }
+            | Message::AppendEntries { term, .. }
+            | Message::AppendEntriesResponse { term, .. } => *term,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope {
     pub from: NodeId,
@@ -152,70 +169,4 @@ pub enum RaftEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotLeader {
     pub leader_hint: Option<NodeId>,
-}
-
-pub struct Raft {
-    // implementation-defined
-}
-
-impl Raft {
-    /// Fresh node with an empty log.
-    pub fn new(config: Config, seed: u64) -> Self {
-        Self::restore(config, PersistentState::default(), seed)
-    }
-
-    /// Node restarting from durable state. Volatile state (role, commit index,
-    /// leader bookkeeping) starts from scratch: follower, commit index 0.
-    pub fn restore(config: Config, state: PersistentState, seed: u64) -> Self {
-        let _ = (config, state, seed);
-        todo!()
-    }
-
-    pub fn tick(&mut self) {
-        todo!()
-    }
-
-    /// Messages addressed to another node or from a non-member are ignored.
-    pub fn step(&mut self, envelope: Envelope) {
-        let _ = envelope;
-        todo!()
-    }
-
-    /// Append a command to the leader's log. Returns the index it will occupy if committed.
-    pub fn propose(&mut self, data: Vec<u8>) -> Result<LogIndex, NotLeader> {
-        let _ = data;
-        todo!()
-    }
-
-    pub fn take_ready(&mut self) -> Ready {
-        todo!()
-    }
-
-    pub fn persistent_state(&self) -> PersistentState {
-        todo!()
-    }
-
-    pub fn id(&self) -> NodeId {
-        todo!()
-    }
-
-    pub fn role(&self) -> Role {
-        todo!()
-    }
-
-    pub fn term(&self) -> Term {
-        todo!()
-    }
-
-    pub fn leader(&self) -> Option<NodeId> {
-        todo!()
-    }
-
-    pub fn commit_index(&self) -> LogIndex {
-        todo!()
-    }
-
-    pub fn log(&self) -> &[Entry] {
-        todo!()
-    }
 }

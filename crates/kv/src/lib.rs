@@ -13,16 +13,28 @@
 use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
-use swarm_raft::{Envelope, LogIndex, NodeId, Raft, RaftEvent};
+use swarm_raft::{Entry, Envelope, LogIndex, NodeId, NotLeader, Raft, RaftEvent, Role, Term};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Op {
-    Get { key: String },
-    Put { key: String, value: String },
-    Append { key: String, value: String },
+    Get {
+        key: String,
+    },
+    Put {
+        key: String,
+        value: String,
+    },
+    Append {
+        key: String,
+        value: String,
+    },
     /// Compare-and-swap. `expected: None` means "key must be absent".
-    Cas { key: String, expected: Option<String>, new: String },
+    Cas {
+        key: String,
+        expected: Option<String>,
+        new: String,
+    },
 }
 
 impl Op {
@@ -121,7 +133,9 @@ impl KvStore {
 /// The sequential specification of a single operation. Shared with the checker's model.
 pub fn apply_op(data: &mut BTreeMap<String, String>, op: &Op) -> OpResult {
     match op {
-        Op::Get { key } => OpResult::Value { value: data.get(key).cloned() },
+        Op::Get { key } => OpResult::Value {
+            value: data.get(key).cloned(),
+        },
         Op::Put { key, value } => {
             data.insert(key.clone(), value.clone());
             OpResult::Ok
@@ -154,13 +168,22 @@ pub struct ServerReady {
 pub struct KvServer {
     raft: Raft,
     store: KvStore,
-    // implementation-defined: pending requests keyed by log index, etc.
+    /// Requests this node proposed as leader, by log index: (client_id, seq).
+    pending: BTreeMap<LogIndex, (u64, u64)>,
+    /// The leader term in which every `pending` request was proposed.
+    pending_term: Term,
+    ready: ServerReady,
 }
 
 impl KvServer {
     pub fn new(raft: Raft) -> Self {
-        let _ = raft;
-        todo!()
+        KvServer {
+            pending_term: raft.term(),
+            raft,
+            store: KvStore::new(),
+            pending: BTreeMap::new(),
+            ready: ServerReady::default(),
+        }
     }
 
     /// Non-leaders answer `NotLeader` immediately (via the next `take_ready`).
@@ -168,21 +191,32 @@ impl KvServer {
     /// turns out to hold a different command, or this node stops being leader / changes
     /// term while the request is pending, answer `Retry`.
     pub fn handle_client(&mut self, req: ClientRequest) {
-        let _ = req;
-        todo!()
+        match self.raft.propose(req.encode()) {
+            Ok(index) => {
+                self.pending.insert(index, (req.client_id, req.seq));
+                self.pending_term = self.raft.term();
+            }
+            Err(NotLeader { leader_hint }) => self.respond(
+                req.client_id,
+                req.seq,
+                Err(ClientError::NotLeader { leader_hint }),
+            ),
+        }
+        self.process();
     }
 
     pub fn tick(&mut self) {
-        todo!()
+        self.raft.tick();
+        self.process();
     }
 
     pub fn step(&mut self, envelope: Envelope) {
-        let _ = envelope;
-        todo!()
+        self.raft.step(envelope);
+        self.process();
     }
 
     pub fn take_ready(&mut self) -> ServerReady {
-        todo!()
+        std::mem::take(&mut self.ready)
     }
 
     pub fn raft(&self) -> &Raft {
@@ -191,5 +225,55 @@ impl KvServer {
 
     pub fn store(&self) -> &KvStore {
         &self.store
+    }
+
+    /// Runs after every Raft input, so pending requests never outlive the term they were
+    /// proposed in.
+    fn process(&mut self) {
+        let ready = self.raft.take_ready();
+        self.ready.messages.extend(ready.messages);
+        self.ready.events.extend(ready.events);
+        // Apply before checking leadership: a request that committed in the same step that
+        // deposed this node gets its real result instead of a needless Retry.
+        for entry in ready.committed {
+            self.apply(entry);
+        }
+        if self.raft.role() != Role::Leader || self.raft.term() != self.pending_term {
+            for (_, (client_id, seq)) in std::mem::take(&mut self.pending) {
+                self.respond(client_id, seq, Err(ClientError::Retry));
+            }
+        }
+    }
+
+    fn apply(&mut self, entry: Entry) {
+        // Empty data is a leader no-op.
+        let applied = if entry.data.is_empty() {
+            None
+        } else {
+            Command::decode(&entry.data)
+        }
+        .map(|cmd| {
+            let result = self.store.apply(&cmd);
+            (cmd, result)
+        });
+        if let Some((client_id, seq)) = self.pending.remove(&entry.index) {
+            let result = match &applied {
+                Some((cmd, result)) if (cmd.client_id, cmd.seq) == (client_id, seq) => Ok(result.clone()),
+                // Another leader's entry won this index.
+                _ => Err(ClientError::Retry),
+            };
+            self.respond(client_id, seq, result);
+        }
+        if let Some((cmd, result)) = applied {
+            self.ready.applied.push((entry.index, cmd, result));
+        }
+    }
+
+    fn respond(&mut self, client_id: u64, seq: u64, result: Result<OpResult, ClientError>) {
+        self.ready.responses.push(ClientResponse {
+            client_id,
+            seq,
+            result,
+        });
     }
 }
