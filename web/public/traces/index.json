@@ -1,0 +1,12 @@
+[
+  {
+    "file": "mock.trace.json",
+    "title": "Healthy Cluster — Crash & Partition",
+    "description": "5 nodes, 3 clients, 1500 ticks. Initial election, leader crash + failover, network partition with stale-leader truncation, and full recovery."
+  },
+  {
+    "file": "mock-violation.trace.json",
+    "title": "Split-Brain Violation (forget_vote_on_restart)",
+    "description": "Injected persistence bug causes double voting in term 2, two simultaneous leaders, stale reads, and a linearizability violation."
+  }
+]

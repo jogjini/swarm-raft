@@ -51,6 +51,16 @@ Every event has `"t"` and `"kind"`.
 | `timeout` | `op` | client gave up; outcome indeterminate |
 | `violation` | `invariant`, `detail` | a safety invariant broke at this tick |
 
+### Clarifications
+
+- `crash` and `restart` imply a volatile reset: the replayer sets the node to Follower, `leader` null and
+  `commit_index` 0, keeping `term` and `log`. The simulator does not emit extra `role`/`commit` events for it.
+- Every copy of a duplicated message is its own `send` with a fresh unique `id`.
+- `drop` with reason `"random"` is emitted at send time (`t` equals the `send` event's `t`); `"partition"` and
+  `"crashed"` drops are emitted at arrival (`t` equals `deliver_at`).
+- `result.invariant_violations` mirrors the `violation` events; consumers should not count both.
+- Message payloads carry numeric ids (`client_id`, `leader_hint`); endpoint `n3` is node id 3, `c2` is client id 2.
+
 ### `msg` payloads
 
 Raft messages, exactly the `swarm_raft::Message` JSON (tagged by `"type"`):

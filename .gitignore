@@ -3,3 +3,4 @@ node_modules
 /web/dist
 *.trace.json
 !web/public/traces/*.trace.json
+/data

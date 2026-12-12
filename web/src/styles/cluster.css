@@ -1,0 +1,201 @@
+/* Cluster View & Event Inspector */
+.cluster-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.cluster-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  background:
+    radial-gradient(circle at 42% 50%, rgba(30, 43, 64, 0.35), transparent 62%),
+    var(--bg-panel);
+}
+
+.cluster-svg {
+  width: 100%;
+  height: 100%;
+  max-height: 410px;
+  display: block;
+  user-select: none;
+}
+
+.cluster-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: rgba(10, 15, 24, 0.6);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+.partition-pill {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(244, 63, 94, 0.4);
+  color: #fda4af;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* Event Inspector */
+.inspector-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 360px;
+  max-height: 452px;
+}
+
+.filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.filter-pill {
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.filter-pill:hover {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.filter-pill.active {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.event-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.event-row {
+  display: grid;
+  grid-template-columns: 44px 66px 1fr;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 4px 10px;
+  border: none;
+  border-left: 2px solid transparent;
+  background: transparent;
+  font-size: 11.5px;
+}
+
+.event-row:hover {
+  background: var(--bg-elevated);
+}
+
+.event-row.at-tick {
+  background: rgba(56, 189, 248, 0.08);
+  border-left-color: var(--accent-candidate);
+}
+
+.event-row.selected {
+  background: rgba(56, 189, 248, 0.16);
+  border-left-color: #7dd3fc;
+}
+
+.event-row.is-violation {
+  background: rgba(244, 63, 94, 0.12);
+  border-left-color: var(--accent-danger);
+}
+
+.event-tick {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.event-kind {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.event-kind.send { color: var(--accent-append); }
+.event-kind.deliver { color: var(--text-muted); }
+.event-kind.drop { color: var(--accent-danger); }
+.event-kind.role { color: var(--accent-leader); }
+.event-kind.log { color: var(--accent-vote); }
+.event-kind.commit { color: var(--accent-ok); }
+.event-kind.crash { color: var(--accent-danger); }
+.event-kind.restart { color: var(--accent-ok); }
+.event-kind.partition { color: #fb923c; }
+.event-kind.heal { color: var(--accent-ok); }
+.event-kind.invoke,
+.event-kind.complete { color: var(--accent-client); }
+.event-kind.timeout { color: var(--accent-warn); }
+.event-kind.violation { color: #fb7185; }
+
+.event-summary {
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.payload-drawer {
+  border-top: 1px solid var(--border-strong);
+  background: var(--bg-code);
+  max-height: 175px;
+  display: flex;
+  flex-direction: column;
+}
+
+.payload-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border);
+}
+
+.payload-pre {
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #cbd5e1;
+}
