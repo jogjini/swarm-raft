@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import healthyMock from "../../public/traces/mock.trace.json";
-import violationMock from "../../public/traces/mock-violation.trace.json";
+import healthyMock from "../../public/traces/healthy.trace.json";
+import violationMock from "../../public/traces/stale-vote.trace.json";
 import { parseTrace } from "./load";
 import {
   arePartitioned,
@@ -461,7 +461,7 @@ describe("replay engine", () => {
     expect(near.map((e) => e.event.t)).toEqual([16, 18, 20, 22, 24]);
   });
 
-  it("replays bundled mock traces with exact keyframe parity", () => {
+  it("replays bundled simulator traces with exact keyframe parity", () => {
     for (const raw of [healthyMock, violationMock]) {
       const trace = parseTrace(raw);
       const idx = createReplayIndex(trace, 50);

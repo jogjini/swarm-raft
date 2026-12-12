@@ -1,12 +1,22 @@
 [
   {
-    "file": "mock.trace.json",
-    "title": "Healthy Cluster — Crash & Partition",
-    "description": "5 nodes, 3 clients, 1500 ticks. Initial election, leader crash + failover, network partition with stale-leader truncation, and full recovery."
+    "file": "stale-vote.trace.json",
+    "title": "Bug caught: votes without the log check",
+    "description": "Seed 0 with voters skipping the up-to-date log check (Raft §5.4.1). A stale node wins an election and overwrites committed entries at t=2122; the linearizability checker then proves clients observed it."
   },
   {
-    "file": "mock-violation.trace.json",
-    "title": "Split-Brain Violation (forget_vote_on_restart)",
-    "description": "Injected persistence bug causes double voting in term 2, two simultaneous leaders, stale reads, and a linearizability violation."
+    "file": "figure8.trace.json",
+    "title": "Bug caught: the Figure 8 commit rule",
+    "description": "Seed 562 with leaders committing earlier-term entries by counting replicas (Raft §5.4.2). Two nodes commit different entries at index 94 at t=1650. Clients never see it: only the Raft invariant check catches this one."
+  },
+  {
+    "file": "forget-vote.trace.json",
+    "title": "Bug caught: vote forgotten on restart",
+    "description": "Seed 36 with voted_for not persisted. A node restarts mid-election, votes twice, and n3 and n5 both lead term 26 at t=649."
+  },
+  {
+    "file": "healthy.trace.json",
+    "title": "Healthy cluster under chaos",
+    "description": "Seed 7, correct Raft: 203 crashes, 11 partitions, message loss and duplication over 3,000 ticks. No invariant breaks and every client operation is linearizable."
   }
 ]

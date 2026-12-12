@@ -34,7 +34,7 @@ export function App() {
 
   const dragDepthRef = useRef(0);
 
-  const loadRawTrace = useCallback((raw: string, title: string, fileKey: string | null) => {
+  const loadRawTrace = useCallback((raw: string, title: string, fileKey: string | null, startTick = 0) => {
     try {
       const parsed = parseTrace(raw);
       const index = createReplayIndex(parsed);
@@ -43,7 +43,7 @@ export function App() {
       setActiveFile(fileKey);
       setError(null);
       setPlaying(false);
-      setDisplayTick(0);
+      setDisplayTick(Math.max(0, startTick));
       setSelectedEventIndex(null);
       setSelectedMessageId(null);
       setLoaderOpen(false);
@@ -53,14 +53,14 @@ export function App() {
   }, []);
 
   const loadCatalogEntry = useCallback(
-    async (entry: TraceCatalogEntry) => {
+    async (entry: TraceCatalogEntry, startTick = 0) => {
       try {
         const res = await fetch(`./traces/${entry.file}`);
         if (!res.ok) {
           throw new Error(`Failed to fetch ${entry.file} (HTTP ${res.status})`);
         }
         const text = await res.text();
-        loadRawTrace(text, entry.title, entry.file);
+        loadRawTrace(text, entry.title, entry.file, startTick);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       }
@@ -80,7 +80,7 @@ export function App() {
     [loadRawTrace],
   );
 
-  // Fetch bundled demo catalog and open the first trace by default.
+  // Fetch bundled demo catalog and open the trace named in `#trace=<file>&t=<tick>`, else the first.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -90,8 +90,10 @@ export function App() {
         const list = (await res.json()) as TraceCatalogEntry[];
         if (cancelled || !Array.isArray(list)) return;
         setCatalog(list);
-        if (list.length > 0) {
-          void loadCatalogEntry(list[0]!);
+        const params = new URLSearchParams(window.location.hash.slice(1));
+        const entry = list.find((e) => e.file === params.get("trace")) ?? list[0];
+        if (entry) {
+          void loadCatalogEntry(entry, Number(params.get("t")) || 0);
         }
       } catch {
         // Bundled traces are optional; user can still drag-and-drop any trace.

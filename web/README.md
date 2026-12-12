@@ -19,7 +19,6 @@ Open the URL printed by Vite (default `http://localhost:5173`).
 | `npm run typecheck` | Run TypeScript strict type-checking (`tsc --noEmit`) |
 | `npm test` | Run Vitest unit tests for the trace parser and replay engine |
 | `npm run build` | Build static bundle into `dist/` (uses `base: './'` for subpath hosting) |
-| `npm run mock-traces` | Regenerate sample traces in `public/traces/` |
 
 ## Loading a trace
 

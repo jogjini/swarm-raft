@@ -11,3 +11,8 @@ serde_json.workspace = true
 swarm-raft.workspace = true
 swarm-kv.workspace = true
 swarm-checker.workspace = true
+clap = { version = "4.6.10", features = ["derive"] }
+
+[[bin]]
+name = "swarm-sim"
+path = "src/main.rs"
