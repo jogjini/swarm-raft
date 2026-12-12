@@ -11,6 +11,10 @@ drop, duplicate, partition, crash and client request. Every run is checked for R
 properties and for **linearizability** of everything clients observed. Any failure replays
 bit-for-bit from its seed, and can be watched step by step in the browser.
 
+**Live demo: [swarm-raft.vercel.app](https://swarm-raft.vercel.app)**, or jump straight to
+[the moment a stale vote corrupts the log](https://swarm-raft.vercel.app/#trace=stale-vote.trace.json&t=2124)
+and [the Figure 8 bug](https://swarm-raft.vercel.app/#trace=figure8.trace.json&t=1652).
+
 <p align="center"><img src="docs/screenshot.png" alt="The SWARM visualizer replaying a seed where an injected bug corrupts the log and the checker proves clients observed it" width="900"></p>
 
 ## Results
