@@ -1,6 +1,15 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatHistoryOp, formatOp, formatOpResult } from "../trace/format";
 import type { HistoryOp, InvariantViolation, LinearizabilityResult } from "../trace/types";
+import {
+  computeTickMarks,
+  computeTimeWindow,
+  DEFAULT_HISTORY_HALF_WINDOW,
+  HISTORY_ZOOM_PRESETS,
+  packWindowOps,
+  summarizeLinearizabilityViolation,
+  type PackedWindowOp,
+} from "./historyWindow";
 
 interface HistoryViewProps {
   clientIds: readonly string[];
@@ -9,42 +18,8 @@ interface HistoryViewProps {
   displayTick: number;
   linearizability: LinearizabilityResult;
   invariantViolations: readonly InvariantViolation[];
+  timeoutByOp?: ReadonlyMap<number, number>;
   onSeek: (tick: number) => void;
-}
-
-const ZOOM_LEVELS = [1, 2, 4] as const;
-
-interface PackedOp {
-  op: HistoryOp;
-  row: number;
-}
-
-/** Pack overlapping ops (e.g. indeterminate ops extending to ticks) onto separate sub-rows. */
-function packClientOps(ops: readonly HistoryOp[], ticks: number): {
-  items: PackedOp[];
-  rowCount: number;
-} {
-  const sorted = [...ops].sort((a, b) => a.call - b.call || a.id - b.id);
-  const rowEnds: number[] = [];
-  const items: PackedOp[] = [];
-
-  for (const op of sorted) {
-    const end = op.ret ?? ticks;
-    let placed = -1;
-    for (let r = 0; r < rowEnds.length; r++) {
-      if (rowEnds[r]! <= op.call) {
-        placed = r;
-        rowEnds[r] = end;
-        break;
-      }
-    }
-    if (placed === -1) {
-      placed = rowEnds.length;
-      rowEnds.push(end);
-    }
-    items.push({ op, row: placed });
-  }
-  return { items, rowCount: Math.max(1, rowEnds.length) };
 }
 
 export function HistoryView({
@@ -54,11 +29,17 @@ export function HistoryView({
   displayTick,
   linearizability,
   invariantViolations,
+  timeoutByOp,
   onSeek,
 }: HistoryViewProps) {
   const [hoveredOpId, setHoveredOpId] = useState<number | null>(null);
   const [pinPrefix, setPinPrefix] = useState(false);
-  const [zoom, setZoom] = useState<number>(1);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [halfWindow, setHalfWindow] = useState<number | null>(DEFAULT_HISTORY_HALF_WINDOW);
+
+  useEffect(() => {
+    setDetailsOpen(false);
+  }, [linearizability]);
 
   const isViolation = linearizability.verdict === "not_linearizable";
   const partitionSet = useMemo(
@@ -85,7 +66,22 @@ export function HistoryView({
     return map;
   }, [history]);
 
-  const packedByClient = useMemo(() => {
+  const violationSummary = useMemo(
+    () =>
+      linearizability.verdict === "not_linearizable"
+        ? summarizeLinearizabilityViolation(linearizability, opById)
+        : null,
+    [linearizability, opById],
+  );
+
+  const timeWindow = useMemo(
+    () => computeTimeWindow(displayTick, ticks, halfWindow),
+    [displayTick, ticks, halfWindow],
+  );
+
+  const tickMarks = useMemo(() => computeTickMarks(timeWindow, 6), [timeWindow]);
+
+  const opsByClient = useMemo(() => {
     const grouped = new Map<string, HistoryOp[]>();
     for (const c of clientIds) grouped.set(c, []);
     for (const op of history) {
@@ -93,12 +89,27 @@ export function HistoryView({
       arr.push(op);
       grouped.set(op.client, arr);
     }
-    const packed = new Map<string, { items: PackedOp[]; rowCount: number }>();
-    for (const [cid, ops] of grouped) {
-      packed.set(cid, packClientOps(ops, ticks));
+    return grouped;
+  }, [clientIds, history]);
+
+  const { packedByClient, visibleOpCount } = useMemo(() => {
+    const packed = new Map<string, { items: PackedWindowOp[]; rowCount: number }>();
+    let count = 0;
+    for (const [cid, ops] of opsByClient) {
+      const res = packWindowOps(ops, ticks, timeWindow, timeoutByOp);
+      packed.set(cid, res);
+      count += res.items.length;
     }
-    return packed;
-  }, [clientIds, history, ticks]);
+    return { packedByClient: packed, visibleOpCount: count };
+  }, [opsByClient, ticks, timeWindow, timeoutByOp]);
+
+  const visibleViolations = useMemo(
+    () =>
+      invariantViolations.filter(
+        (v) => v.t >= timeWindow.start && v.t <= timeWindow.end,
+      ),
+    [invariantViolations, timeWindow],
+  );
 
   const showPrefix =
     isViolation &&
@@ -107,8 +118,11 @@ export function HistoryView({
         (partitionSet.has(hoveredOpId) || prefixOrderMap.has(hoveredOpId))));
 
   const activeOp = hoveredOpId !== null ? opById.get(hoveredOpId) ?? null : null;
-  const safeTicks = Math.max(1, ticks);
-  const playheadPct = Math.max(0, Math.min(100, (displayTick / safeTicks) * 100));
+  const activeOpTimeout = activeOp ? timeoutByOp?.get(activeOp.id) : undefined;
+  const playheadPct = Math.max(
+    0,
+    Math.min(100, ((displayTick - timeWindow.start) / timeWindow.span) * 100),
+  );
 
   return (
     <section className="panel" aria-label="Client operation history">
@@ -116,19 +130,28 @@ export function HistoryView({
         <h2 className="panel-title">
           Client History
           <span className="panel-subtitle mono">
-            {history.length} ops · click any bar to jump to invocation
+            t={Math.round(timeWindow.start)}–{Math.round(timeWindow.end)} ·{" "}
+            {timeWindow.isFull
+              ? `${history.length} ops`
+              : `${visibleOpCount}/${history.length} ops`}{" "}
+            · click any bar to seek
           </span>
         </h2>
         <div className="transport-group">
-          <div className="speed-group mono" role="group" aria-label="History zoom">
-            {ZOOM_LEVELS.map((z) => (
+          <div className="speed-group mono" role="group" aria-label="History window zoom">
+            {HISTORY_ZOOM_PRESETS.map((preset) => (
               <button
-                key={z}
+                key={preset.id}
                 type="button"
-                className={`speed-btn${zoom === z ? " active" : ""}`}
-                onClick={() => setZoom(z)}
+                className={`speed-btn${halfWindow === preset.halfWindow ? " active" : ""}`}
+                onClick={() => setHalfWindow(preset.halfWindow)}
+                title={
+                  preset.halfWindow === null
+                    ? "Show full simulation run"
+                    : `Show ±${preset.halfWindow} ticks around playhead`
+                }
               >
-                {z}×
+                {preset.label}
               </button>
             ))}
           </div>
@@ -145,38 +168,75 @@ export function HistoryView({
         </div>
       </div>
 
-      {isViolation && (
+      {isViolation && violationSummary && (
         <div className="violation-banner">
           <div className="violation-banner-top">
             <span className="violation-title">
-              ✗ Linearizability Violation — no valid sequential ordering exists for ops{" "}
-              <span className="mono">
-                [{linearizability.partition.map((id) => `#${id}`).join(", ")}]
-              </span>
+              ✗ Not linearizable: no valid order exists
+              {violationSummary.partitionCount > 0 && (
+                <>
+                  {" "}
+                  for the {violationSummary.partitionCount}{" "}
+                  {violationSummary.partitionCount === 1 ? "operation" : "operations"}
+                  {violationSummary.keys.length > 0 && (
+                    <>
+                      {" "}
+                      on {violationSummary.keys.length === 1 ? "key" : "keys"}{" "}
+                      {violationSummary.keys.map((k, idx) => (
+                        <span key={k}>
+                          {idx > 0 ? ", " : ""}
+                          <code className="violation-key mono">{k}</code>
+                        </span>
+                      ))}
+                    </>
+                  )}
+                </>
+              )}
+              ; the search got stuck after {violationSummary.prefixCount}{" "}
+              {violationSummary.prefixCount === 1 ? "operation" : "operations"}.
             </span>
-            <span className="panel-subtitle">
-              Hover highlighted ops or click chips below to inspect the longest linearizable prefix
-            </span>
+
+            <button
+              type="button"
+              className="btn violation-details-btn"
+              aria-expanded={detailsOpen}
+              onClick={() => setDetailsOpen((open) => !open)}
+            >
+              {detailsOpen ? "Hide details" : "Show details"}
+            </button>
           </div>
-          <div className="prefix-chain mono">
-            <span>longest_prefix:</span>
-            {linearizability.longest_prefix.map((id, i) => {
-              const op = opById.get(id);
-              const inPart = partitionSet.has(id);
-              return (
-                <button
-                  key={`pfx-${id}`}
-                  type="button"
-                  className={`prefix-chip${inPart ? " in-partition" : ""}`}
-                  onMouseEnter={() => setHoveredOpId(id)}
-                  onMouseLeave={() => setHoveredOpId(null)}
-                  onClick={() => op && onSeek(op.call)}
-                >
-                  {i + 1}. #{id} {op ? formatOp(op.op) : ""}
-                </button>
-              );
-            })}
-          </div>
+
+          {detailsOpen && (
+            <div className="violation-details">
+              <div className="violation-partition-list mono">
+                <span className="violation-details-label">
+                  partition ({linearizability.partition.length}):
+                </span>{" "}
+                {linearizability.partition.map((id) => `#${id}`).join(", ")}
+              </div>
+              <div className="prefix-chain mono">
+                <span className="violation-details-label">
+                  longest_prefix ({linearizability.longest_prefix.length}):
+                </span>
+                {linearizability.longest_prefix.map((id, i) => {
+                  const op = opById.get(id);
+                  const inPart = partitionSet.has(id);
+                  return (
+                    <button
+                      key={`pfx-${id}`}
+                      type="button"
+                      className={`prefix-chip${inPart ? " in-partition" : ""}`}
+                      onMouseEnter={() => setHoveredOpId(id)}
+                      onMouseLeave={() => setHoveredOpId(null)}
+                      onClick={() => op && onSeek(op.call)}
+                    >
+                      {i + 1}. #{id} {op ? formatOp(op.op) : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -184,77 +244,111 @@ export function HistoryView({
         {clientIds.length === 0 ? (
           <div className="empty-state">No clients configured in this trace.</div>
         ) : (
-          <div className="history-scroll">
-            <div className="history-lanes" style={{ minWidth: `${zoom * 100}%` }}>
-              {clientIds.map((cid) => {
-                const { items, rowCount } = packedByClient.get(cid) ?? {
-                  items: [],
-                  rowCount: 1,
-                };
-                const trackHeight = rowCount * 24 + 4;
-                return (
-                  <div key={cid} className="history-lane">
-                    <span className="history-client-label mono">{cid}</span>
-                    <div className="history-track" style={{ height: trackHeight }}>
-                      {invariantViolations.map((v, vi) => (
-                        <div
-                          key={`vline-${vi}`}
-                          className="history-violation-line"
-                          style={{ left: `${(v.t / safeTicks) * 100}%` }}
-                          title={`t=${v.t} ${v.invariant}: ${v.detail}`}
-                        />
-                      ))}
-
-                      {items.map(({ op: h, row }) => {
-                        const leftPct = (h.call / safeTicks) * 100;
-                        const endTick = h.ret ?? ticks;
-                        const widthPct = Math.max(0.8, ((endTick - h.call) / safeTicks) * 100);
-                        const indeterminate = h.ret === null;
-                        const inPartition = partitionSet.has(h.id);
-                        const prefixRank = prefixOrderMap.get(h.id);
-                        const label = formatHistoryOp(h);
-
-                        const classes = ["history-op", "mono"];
-                        if (indeterminate) classes.push("indeterminate");
-                        if (inPartition) classes.push("partition-bad");
-                        if (showPrefix && prefixRank !== undefined) {
-                          classes.push("prefix-highlight");
-                        }
-
-                        return (
-                          <button
-                            key={h.id}
-                            type="button"
-                            className={classes.join(" ")}
-                            style={{
-                              left: `${leftPct}%`,
-                              width: `${widthPct}%`,
-                              top: 3 + row * 24,
-                            }}
-                            title={`#${h.id} (${h.client}) [${h.call}..${
-                              h.ret ?? "∞"
-                            }] ${label}`}
-                            onMouseEnter={() => setHoveredOpId(h.id)}
-                            onMouseLeave={() => setHoveredOpId(null)}
-                            onClick={() => onSeek(h.call)}
-                          >
-                            {showPrefix && prefixRank !== undefined && (
-                              <span className="prefix-step-tag">{prefixRank}</span>
-                            )}
-                            <span>{label}</span>
-                          </button>
-                        );
-                      })}
-
-                      <div
-                        className="history-playhead"
-                        style={{ left: `${playheadPct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+          <div className="history-lanes">
+            <div className="history-axis-row">
+              <span className="history-axis-spacer mono">tick</span>
+              <div className="history-axis-track mono" aria-hidden="true">
+                {tickMarks.map((mark) => {
+                  const pct = ((mark - timeWindow.start) / timeWindow.span) * 100;
+                  if (pct < 2 || pct > 98) return null;
+                  return (
+                    <span
+                      key={mark}
+                      className="history-axis-label"
+                      style={{ left: `${pct}%` }}
+                    >
+                      {mark}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
+
+            {clientIds.map((cid) => {
+              const { items, rowCount } = packedByClient.get(cid) ?? {
+                items: [],
+                rowCount: 1,
+              };
+              const trackHeight = rowCount * 24 + 4;
+              return (
+                <div key={cid} className="history-lane">
+                  <span className="history-client-label mono">{cid}</span>
+                  <div className="history-track" style={{ height: trackHeight }}>
+                    {tickMarks.map((mark) => {
+                      const pct = ((mark - timeWindow.start) / timeWindow.span) * 100;
+                      return (
+                        <div
+                          key={`grid-${mark}`}
+                          className="history-gridline"
+                          style={{ left: `${pct}%` }}
+                        />
+                      );
+                    })}
+
+                    {visibleViolations.map((v, vi) => (
+                      <div
+                        key={`vline-${vi}`}
+                        className="history-violation-line"
+                        style={{
+                          left: `${((v.t - timeWindow.start) / timeWindow.span) * 100}%`,
+                        }}
+                        title={`t=${v.t} ${v.invariant}: ${v.detail}`}
+                      />
+                    ))}
+
+                    {items.map(({ op: h, row, projection }) => {
+                      const indeterminate = h.ret === null;
+                      const inPartition = partitionSet.has(h.id);
+                      const prefixRank = prefixOrderMap.get(h.id);
+                      const label = formatHistoryOp(h);
+
+                      const classes = ["history-op", "mono"];
+                      if (indeterminate) classes.push("indeterminate");
+                      if (inPartition) classes.push("partition-bad");
+                      if (showPrefix && prefixRank !== undefined) {
+                        classes.push("prefix-highlight");
+                      }
+                      if (projection.clippedLeft) classes.push("clipped-left");
+                      if (projection.clippedRight) classes.push("clipped-right");
+
+                      const endDesc =
+                        h.ret !== null
+                          ? String(h.ret)
+                          : timeoutByOp?.has(h.id)
+                            ? `${timeoutByOp.get(h.id)} timeout`
+                            : "∞";
+
+                      return (
+                        <button
+                          key={h.id}
+                          type="button"
+                          className={classes.join(" ")}
+                          style={{
+                            left: `${projection.leftPct}%`,
+                            width: `${projection.widthPct}%`,
+                            top: 3 + row * 24,
+                          }}
+                          title={`#${h.id} (${h.client}) [${h.call}..${endDesc}] ${label}`}
+                          onMouseEnter={() => setHoveredOpId(h.id)}
+                          onMouseLeave={() => setHoveredOpId(null)}
+                          onClick={() => onSeek(h.call)}
+                        >
+                          {showPrefix && prefixRank !== undefined && (
+                            <span className="prefix-step-tag">{prefixRank}</span>
+                          )}
+                          <span className="history-op-label">{label}</span>
+                        </button>
+                      );
+                    })}
+
+                    <div
+                      className="history-playhead"
+                      style={{ left: `${playheadPct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -272,7 +366,9 @@ export function HistoryView({
                 call t={activeOp.call} ·{" "}
                 {activeOp.ret !== null
                   ? `ret t=${activeOp.ret} (${activeOp.ret - activeOp.call}t)`
-                  : "timed out / indeterminate"}
+                  : activeOpTimeout !== undefined
+                    ? `timed out t=${activeOpTimeout} (indeterminate)`
+                    : "timed out / indeterminate"}
                 {partitionSet.has(activeOp.id) && (
                   <strong style={{ color: "#fb7185", marginLeft: 8 }}>
                     [in failing partition]

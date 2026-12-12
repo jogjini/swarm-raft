@@ -100,6 +100,7 @@ export interface ReplayIndex {
   readonly keyframes: readonly Keyframe[];
   readonly markers: readonly TimelineMarker[];
   readonly sendById: ReadonlyMap<number, SendEvent>;
+  readonly timeoutByOp: ReadonlyMap<number, number>;
 }
 
 function createInitialState(nodeIds: readonly string[]): MutableState {
@@ -260,6 +261,7 @@ export function createReplayIndex(
   const interval = Math.max(1, Math.floor(keyframeInterval));
   const keyframes: Keyframe[] = [];
   const sendById = new Map<number, SendEvent>();
+  const timeoutByOp = new Map<number, number>();
   const state = createInitialState(trace.config.nodes);
 
   keyframes.push({ eventIndex: -1, t: 0, snapshot: cloneMutableState(state) });
@@ -267,6 +269,7 @@ export function createReplayIndex(
   for (let i = 0; i < trace.events.length; i++) {
     const event = trace.events[i]!;
     if (event.kind === "send") sendById.set(event.id, event);
+    else if (event.kind === "timeout") timeoutByOp.set(event.op, event.t);
     applyEvent(state, event);
     if ((i + 1) % interval === 0) {
       keyframes.push({ eventIndex: i, t: event.t, snapshot: cloneMutableState(state) });
@@ -279,6 +282,7 @@ export function createReplayIndex(
     keyframes,
     markers: extractMarkers(trace),
     sendById,
+    timeoutByOp,
   };
 }
 

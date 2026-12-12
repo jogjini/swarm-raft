@@ -301,6 +301,7 @@ export function App() {
               displayTick={displayTick}
               linearizability={replayIndex.trace.result.linearizability}
               invariantViolations={replayIndex.trace.result.invariant_violations}
+              timeoutByOp={replayIndex.timeoutByOp}
               onSeek={seek}
             />
           </main>
