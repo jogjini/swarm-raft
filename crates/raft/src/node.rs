@@ -92,7 +92,8 @@ impl Raft {
     /// Messages addressed to another node or from a non-member are ignored.
     pub fn step(&mut self, envelope: Envelope) {
         let Envelope { from, to, msg } = envelope;
-        if to != self.config.id || !self.peers.contains(&from) {
+        // A term of u64::MAX could never be exceeded, so adopting it would wedge elections.
+        if to != self.config.id || !self.peers.contains(&from) || msg.term() == Term::MAX {
             return;
         }
         // §5.1: a message from a later term turns this node into a follower of that term,
@@ -248,9 +249,15 @@ impl Raft {
             self.term = term;
             self.voted_for = None;
         }
+        // Figure 2 resets the election timer only on a granted vote or the leader's
+        // AppendEntries (both handled by the callers). Resetting on every higher term would
+        // let a stale candidate, whose votes are always rejected, starve elections forever.
+        // A deposed leader's `elapsed` counted heartbeats, so its timer starts fresh.
+        if matches!(self.state, State::Leader { .. }) {
+            self.reset_election_timer();
+        }
         self.state = State::Follower;
         self.leader = leader;
-        self.reset_election_timer();
         self.ready.events.push(RaftEvent::BecameFollower { term, leader });
     }
 
@@ -334,6 +341,14 @@ impl Raft {
             };
             return self.send(leader, msg);
         }
+        // Entries must directly follow prev_log_index; anything else is malformed and would
+        // corrupt the log or commit index.
+        let contiguous = (1..)
+            .zip(&entries)
+            .all(|(offset, e)| prev_log_index.checked_add(offset) == Some(e.index));
+        if !contiguous {
+            return;
+        }
         if !matches!(self.state, State::Follower) || self.leader != Some(leader) {
             self.become_follower(term, Some(leader));
         }
@@ -387,8 +402,9 @@ impl Raft {
         };
         let p = progress.get_mut(&from).expect("leader tracks every peer");
         if success {
-            // Duplicated or reordered acknowledgements must never move match_index back.
-            if match_index <= p.match_index {
+            // Duplicated or reordered acknowledgements must never move match_index back,
+            // and a follower cannot hold entries this leader never had.
+            if match_index <= p.match_index || match_index > last_index {
                 return;
             }
             p.match_index = match_index;

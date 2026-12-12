@@ -36,7 +36,7 @@ impl Log {
     /// Up to `max` entries starting at `from` (which may be `last_index() + 1`).
     pub fn slice(&self, from: LogIndex, max: usize) -> &[Entry] {
         let start = from as usize - 1;
-        let end = self.entries.len().min(start + max);
+        let end = self.entries.len().min(start.saturating_add(max));
         &self.entries[start..end]
     }
 

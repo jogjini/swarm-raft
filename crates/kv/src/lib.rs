@@ -10,7 +10,7 @@
 //!
 //! Reads go through the log, so every operation, including `Get`, is linearizable.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use swarm_raft::{Entry, Envelope, LogIndex, NodeId, NotLeader, Raft, RaftEvent, Role, Term};
@@ -98,7 +98,7 @@ pub enum ClientError {
 pub struct KvStore {
     data: BTreeMap<String, String>,
     /// client_id -> (last applied seq, its result)
-    sessions: HashMap<u64, (u64, OpResult)>,
+    sessions: BTreeMap<u64, (u64, OpResult)>,
 }
 
 impl KvStore {
