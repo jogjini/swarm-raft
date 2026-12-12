@@ -15,7 +15,8 @@ bit-for-bit from its seed, and can be watched step by step in the browser.
 [the moment a stale vote corrupts the log](https://swarm-raft.vercel.app/#trace=stale-vote.trace.json&t=2124)
 and [the Figure 8 bug](https://swarm-raft.vercel.app/#trace=figure8.trace.json&t=1652).
 
-<p align="center"><img src="docs/screenshot.png" alt="The SWARM visualizer replaying a seed where an injected bug corrupts the log and the checker proves clients observed it" width="900"></p>
+<p align="center"><img src="docs/images/stale-vote.gif" alt="Replay of seed 0 with the stale-vote bug: n1 wins term 42 with an out-of-date log and overwrites committed entry 257 on every node" width="900"></p>
+<p align="center"><sub>Seed 0 with the stale-vote bug: n1 wins term 42 with an out-of-date log, and committed entry 257 is overwritten on every node.</sub></p>
 
 ## Results
 
@@ -29,6 +30,8 @@ and [the Figure 8 bug](https://swarm-raft.vercel.app/#trace=figure8.trace.json&t
 | Safety violations | **0** |
 | Linearizability | **10,000 / 10,000 histories linearizable** |
 
+<p align="center"><img src="docs/images/terminal.png" alt="swarm-sim running 10,000 seeds with no failures, then hunting down the Figure 8 bug at seed 562" width="900"></p>
+
 The simulator is only as good as the bugs it finds, so the Raft core has three switches that each
 break one safety rule from the paper. `swarm-sim hunt` searches seeds until one fails:
 
@@ -37,6 +40,13 @@ break one safety rule from the paper. `swarm-sim hunt` searches seeds until one 
 | `figure8` | Leaders commit earlier-term entries by counting replicas (§5.4.2, Figure 8) | 562 | state machine safety: two nodes commit different entries at index 94 |
 | `stale-vote` | Voters skip the "candidate's log is up to date" check (§5.4.1) | 0 | log matching, then **linearizability**: clients read overwritten data |
 | `forget-vote` | `voted_for` is not persisted across restarts (§5.2) | 36 | election safety: two leaders in term 26 |
+
+<table>
+<tr>
+<td width="50%"><a href="https://swarm-raft.vercel.app/#trace=figure8.trace.json&t=1652"><img src="docs/images/figure8.png" alt="Figure 8 bug: at index 94, n3 and n4 hold a term-57 entry while n5 committed a different term-52 entry"></a><br><sub><b>figure8</b>, seed 562: at index 94, n3 and n4 hold term 57 while n5 committed term 52.</sub></td>
+<td width="50%"><a href="https://swarm-raft.vercel.app/#trace=forget-vote.trace.json&t=649"><img src="docs/images/forget-vote.png" alt="Forgotten vote: n3 and n5 each hold a term-26 entry at index 56, each written as leader of term 26"></a><br><sub><b>forget-vote</b>, seed 36: a restarted voter votes twice. n5 (t=642) and n3 (t=649) both win term 26, and each writes its own entry 56.</sub></td>
+</tr>
+</table>
 
 The two layers catch different things. A stale vote produces client-visible anomalies in 83% of
 failing seeds. The Figure 8 bug never does in 20,000 seeds: the entries it corrupts always belong to
@@ -121,6 +131,8 @@ target/release/swarm-cli --cluster 127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003 
 target/release/swarm-cli --cluster 127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003 bench --ops 20000 --concurrency 64
 scripts/cluster.sh stop
 ```
+
+<p align="center"><a href="https://swarm-raft.vercel.app/#trace=healthy.trace.json&t=900"><img src="docs/images/healthy.png" alt="A healthy cluster under crashes and partitions" width="900"></a></p>
 
 The visualizer opens any bundled trace at any moment with `#trace=<file>&t=<tick>`, for example
 `#trace=stale-vote.trace.json&t=2124`.
