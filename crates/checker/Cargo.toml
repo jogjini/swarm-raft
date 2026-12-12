@@ -1,0 +1,10 @@
+[package]
+name = "swarm-checker"
+description = "Linearizability checker (Wing & Gong / Lowe search with P-compositionality)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+swarm-kv.workspace = true

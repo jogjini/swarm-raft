@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/raft", "crates/kv", "crates/checker", "crates/sim", "crates/node"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+version = "0.1.0"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+swarm-raft = { path = "crates/raft" }
+swarm-kv = { path = "crates/kv" }
+swarm-checker = { path = "crates/checker" }
+swarm-sim = { path = "crates/sim" }
+
+[profile.release]
+debug = 1

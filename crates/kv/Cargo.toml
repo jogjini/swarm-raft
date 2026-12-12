@@ -1,0 +1,11 @@
+[package]
+name = "swarm-kv"
+description = "Replicated key-value state machine and sans-IO server on top of swarm-raft."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+swarm-raft.workspace = true

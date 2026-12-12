@@ -1,0 +1,9 @@
+[package]
+name = "swarm-raft"
+description = "Sans-IO Raft consensus core: no threads, no clocks, no sockets."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
