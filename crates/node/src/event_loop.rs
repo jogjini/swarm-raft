@@ -4,10 +4,18 @@
 //! needs no locks. Connection tasks only shuttle bytes: they push [`Input`]s into one
 //! channel and the loop pushes outputs back through per-peer queues and per-connection
 //! reply channels. This is the real-world counterpart of the simulator's scheduler.
+//!
+//! # Performance
+//!
+//! The journal `fsync` dominates latency (milliseconds, against microseconds for
+//! everything else), and the persist-before-send rule makes it unavoidable on the commit
+//! path. So each iteration handles every input already queued (group commit), then syncs
+//! once before sending anything: concurrent requests share one `fsync` instead of paying
+//! for one each. Run with `RUST_LOG=swarm_node=debug` to see batch sizes and sync times.
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use swarm_kv::{ClientRequest, ClientResponse, KvServer};
@@ -79,7 +87,7 @@ impl EventLoop {
 
         let mut ticks = 0u64;
         loop {
-            let mut handled_input = false;
+            let mut handled = 0;
             tokio::select! {
                 () = &mut stop => return Ok(()),
                 _ = ticker.tick() => {
@@ -90,17 +98,16 @@ impl EventLoop {
                     }
                 }
                 Some(input) = self.inbox.recv() => {
-                    handled_input = true;
                     self.handle(input);
-                    for _ in 1..MAX_BATCH {
-                        match self.inbox.try_recv() {
-                            Ok(input) => self.handle(input),
-                            Err(_) => break,
-                        }
+                    handled = 1;
+                    while handled < MAX_BATCH {
+                        let Ok(input) = self.inbox.try_recv() else { break };
+                        self.handle(input);
+                        handled += 1;
                     }
                 }
             }
-            self.flush(handled_input).context("persisting raft state")?;
+            self.flush(handled).context("persisting raft state")?;
         }
     }
 
@@ -115,7 +122,7 @@ impl EventLoop {
     }
 
     /// Drains the server's outputs and performs them in the order Raft requires.
-    fn flush(&mut self, handled_input: bool) -> std::io::Result<()> {
+    fn flush(&mut self, handled: usize) -> std::io::Result<()> {
         let ready = self.kv.take_ready();
 
         // Durability before visibility. A vote or log entry must be on stable storage
@@ -130,9 +137,11 @@ impl EventLoop {
         // changed: a tick alone only alters durable state by starting an election, which
         // bumps the term; everything else (votes, appends, proposals) arrives as an input.
         let term = self.kv.raft().term();
-        if handled_input || term != self.persisted_term {
+        if handled > 0 || term != self.persisted_term {
+            let started = Instant::now();
             self.storage.sync(&self.kv.raft().persistent_state())?;
             self.persisted_term = term;
+            debug!(inputs = handled, sync = ?started.elapsed(), "persisted batch");
         }
 
         for event in ready.events {
